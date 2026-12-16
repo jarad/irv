@@ -41,11 +41,15 @@ RESULT: optionB wins.
 
 ## Reading your own ballots
 
-`data.R` reads `vote.csv`: one row per voter, candidate names in the header,
-and each cell holding that voter's rank (1 = most preferred, blank = not ranked).
+`data.R` reads `vote.xlsx`, an Excel workbook with one vote per tab, and runs
+the count for every tab. In each tab: one row per voter, candidate names in the
+header, and each cell holding that voter's rank (1 = most preferred, blank =
+not ranked). It prints each vote's table, plots each vote, and lists the
+winners. Reading Excel needs the readxl package.
 
 ```r
-d <- read_ballots("vote.csv")
+d <- read_ballots("vote.xlsx", sheet = "President")   # one tab
+d <- read_ballots("vote.csv")                         # CSV works too
 ```
 
 Columns that aren't numbers (timestamps, emails) are ignored. Options for other
@@ -53,5 +57,5 @@ layouts: `candidates =` picks the columns to use, `skip =` skips extra rows
 under the header, and `strip =` removes text from column names. Bad ranks are
 cleaned with a warning that names the rows. Non-numeric values count as blank.
 A ballot that gives the same rank to two candidates is counted only up to the
-rank before the duplicate. Empty ballots are dropped. `vote.csv` is gitignored
-so real ballots aren't committed by accident.
+rank before the duplicate. Empty ballots are dropped. `vote.xlsx` and
+`vote.csv` are gitignored so real ballots aren't committed by accident.

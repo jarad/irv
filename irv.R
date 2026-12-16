@@ -97,6 +97,7 @@ irv <- function(d, .round = 1, .force = NULL) {
     } else {
       elim   <- .force
       .force <- NULL
+      rnd$forced <- TRUE   # eliminated to break a tie for last place
     }
 
     # Eliminate and record where that candidate's ballots go next
@@ -213,8 +214,9 @@ print.irv <- function(x, indent = "", header = TRUE, ...) {
     if (!is.null(rnd$eliminated)) {
       tr <- rnd$transfers[rnd$transfers > 0]
       moves <- if (length(tr)) paste0(names(tr), " +", tr, collapse = ", ") else "none"
-      p("Round ", rnd$round, ": ", rnd$eliminated, " eliminated (",
-        rnd$counts[rnd$eliminated], " votes). Transfers: ", moves)
+      p("Round ", rnd$round, ": ", rnd$eliminated,
+        if (isTRUE(rnd$forced)) " eliminated to break the tie (" else " eliminated (",
+        .votes(rnd$counts[rnd$eliminated]), "). Transfers: ", moves)
     }
   }
 
@@ -228,8 +230,8 @@ print.irv <- function(x, indent = "", header = TRUE, ...) {
       paste(x$tied, collapse = ", "), ").")
   } else {
     p("Round ", last$round, ": tie for last place between ",
-      paste(last$tie, collapse = ", "), " (", min(last$counts),
-      " votes each). Trying each elimination:")
+      paste(last$tie, collapse = ", "), " (", .votes(min(last$counts)),
+      " each). Trying each elimination:")
     for (b in names(x$branches)) {
       p("")
       p("  === If ", b, " is eliminated ===")
@@ -252,6 +254,30 @@ print.irv <- function(x, indent = "", header = TRUE, ...) {
 }
 
 
+# Follow a tie branch (a vector of candidate names, one per tie) and stitch its
+# rounds onto the main path, giving an irv object with no branches.
+.irv_follow <- function(x, branch = NULL, quiet = FALSE) {
+  path <- x
+  while (!is.null(path$branches)) {
+    b <- if (length(branch)) branch[1] else names(path$branches)[1]
+    if (!b %in% names(path$branches))
+      stop("Branch '", b, "' not found. Options: ",
+           paste(names(path$branches), collapse = ", "))
+    if (!length(branch) && !quiet)
+      message("Tie for last place; plotting the branch where ", b,
+              " is eliminated. Use `branch =` to choose another.")
+    branch <- branch[-1]
+    sub <- path$branches[[b]]
+    path <- list(n_ballots = x$n_ballots,
+                 rounds    = c(path$rounds[-length(path$rounds)], sub$rounds),
+                 winner    = sub$winner, tied = sub$tied, branches = sub$branches)
+    class(path) <- "irv"
+  }
+
+  path
+}
+
+
 #' Plot an irv result: one panel per round, one bar per remaining candidate.
 #'
 #' The dashed line shows the number of votes needed to win that round.
@@ -262,23 +288,7 @@ plot.irv <- function(x, branch = NULL, main = NULL, ...) {
   if (!requireNamespace("ggplot2", quietly = TRUE))
     stop("plot.irv() needs the ggplot2 package.")
 
-  # Follow a tie branch, if requested, and stitch its rounds onto this path
-  path <- x
-  while (!is.null(path$branches)) {
-    b <- if (length(branch)) branch[1] else names(path$branches)[1]
-    if (!b %in% names(path$branches))
-      stop("Branch '", b, "' not found. Options: ",
-           paste(names(path$branches), collapse = ", "))
-    if (!length(branch))
-      message("Tie for last place; plotting the branch where ", b,
-              " is eliminated. Use `branch =` to choose another.")
-    branch <- branch[-1]
-    sub <- path$branches[[b]]
-    path <- list(n_ballots = x$n_ballots,
-                 rounds    = c(path$rounds[-length(path$rounds)], sub$rounds),
-                 winner    = sub$winner, tied = sub$tied, branches = sub$branches)
-    class(path) <- "irv"
-  }
+  path <- .irv_follow(x, branch)
 
   df <- as.data.frame(path)
   df$candidate <- factor(df$candidate, levels = rev(.irv_order(path)))
@@ -310,7 +320,7 @@ plot.irv <- function(x, branch = NULL, main = NULL, ...) {
                         linetype = "dashed", colour = "#666666") +
     ggplot2::geom_text(ggplot2::aes(label = label), hjust = -0.1, size = 3.2,
                        colour = "#191919") +
-    ggplot2::facet_wrap(~ panel, nrow = 1) +
+    ggplot2::facet_wrap(~ panel, ncol = min(4, nlevels(df$panel))) +
     ggplot2::scale_fill_manual(values = colors, drop = TRUE, name = NULL) +
     ggplot2::scale_x_continuous(limits = c(0, xmax), expand = c(0, 0)) +
     ggplot2::labs(title = ttl,
@@ -446,4 +456,285 @@ read_ballots <- function(file, sheet = 1, candidates = NULL, skip = 0,
   message("Candidates: ", paste(names(d), collapse = ", "))
 
   clean_ballots(d)
+}
+
+
+# ---------------------------------------------------------------------------
+# Full ranking
+# ---------------------------------------------------------------------------
+
+.votes <- function(n) paste(n, ifelse(n == 1, "vote", "votes"))
+
+.ordinal <- function(n) {
+  suffix <- ifelse(n %% 100 %in% 11:13, "th",
+                   c("th", "st", "nd", "rd", rep("th", 6))[n %% 10 + 1])
+  paste0(n, suffix)
+}
+
+# Every way of breaking the ties in an irv result: a list of branch vectors
+# suitable for .irv_follow(). A result with no ties gives one empty path.
+.irv_paths <- function(x) {
+  if (is.null(x$branches)) return(list(character(0)))
+  unlist(lapply(names(x$branches), function(b)
+    lapply(.irv_paths(x$branches[[b]]), function(p) c(b, p))),
+    recursive = FALSE)
+}
+
+# One line saying how an irv contest was decided.
+.irv_how <- function(res) {
+  w <- irv_winner(res)
+  if (!is.null(res$winner)) {
+    last <- res$rounds[[length(res$rounds)]]
+    v <- last$counts[res$winner]
+    return(sprintf("Majority in round %d: %d of %d votes (%s)",
+                   last$round, v, last$active, .fmt_pct(100 * v / last$active)))
+  }
+  if (!is.null(res$tied)) {
+    last <- res$rounds[[length(res$rounds)]]
+    return(sprintf("Tied in round %d: %s each", last$round, .votes(last$counts[1])))
+  }
+  if (length(w) == 1) {
+    path <- .irv_follow(res, .irv_paths(res)[[1]], quiet = TRUE)
+    last <- path$rounds[[length(path$rounds)]]
+    return(sprintf("Majority in round %d (same winner however ties are broken)",
+                   last$round))
+  }
+  "Tied: the winner depends on how a tie for last place is broken"
+}
+
+
+#' Rank every candidate by repeated instant runoff.
+#'
+#' Runs irv() to find the winner, who takes 1st place. The winner is then
+#' removed from every ballot and irv() is run again on the remaining
+#' candidates to decide 2nd place, and so on until every candidate is placed.
+#' Candidates who tie in a contest share that place (the next place is
+#' skipped, e.g. 1st, 2nd, 2nd, 4th). The last remaining candidate takes the
+#' last place without a contest.
+#'
+#' @param d Ballots, as for irv().
+#' @return An object of class "irv_ranking". Printing it shows the final
+#'   ranking and every contest; plot_ranking_pdf() writes a PDF report;
+#'   as.data.frame() gives the ranking table.
+irv_ranking <- function(d) {
+  d <- as.matrix(d)
+  if (is.null(colnames(d))) colnames(d) <- paste0("Candidate", seq_len(ncol(d)))
+  d <- clean_ballots(d)
+
+  remaining <- colnames(d)
+  place  <- 1
+  stages <- list()
+
+  while (length(remaining) > 0) {
+    m <- d[, remaining, drop = FALSE]
+    active <- rowSums(!is.na(m)) > 0
+    m <- m[active, , drop = FALSE]
+
+    if (length(remaining) == 1) {
+      res <- NULL; winners <- remaining
+      how <- "Last remaining candidate"
+    } else if (nrow(m) == 0) {
+      res <- NULL; winners <- remaining
+      how <- "Tied: no ballots rank any of the remaining candidates"
+    } else {
+      res <- irv(m)
+      winners <- irv_winner(res)
+      how <- .irv_how(res)
+    }
+
+    stages[[length(stages) + 1]] <- list(
+      place      = place,
+      candidates = remaining,
+      winners    = winners,
+      result     = res,
+      n_ballots  = nrow(m),
+      n_dropped  = sum(!active),   # ballots ranking only already-placed candidates
+      how        = how)
+
+    place     <- place + length(winners)
+    remaining <- setdiff(remaining, winners)
+  }
+
+  ranking <- do.call(rbind, lapply(seq_along(stages), function(k) {
+    st <- stages[[k]]
+    data.frame(place     = st$place,
+               candidate = st$winners,
+               tied      = length(st$winners) > 1,
+               contest   = k,
+               how       = st$how,
+               stringsAsFactors = FALSE)
+  }))
+
+  structure(list(n_ballots = nrow(d), stages = stages, ranking = ranking),
+            class = "irv_ranking")
+}
+
+as.data.frame.irv_ranking <- function(x, ...) x$ranking
+
+
+print.irv_ranking <- function(x, ...) {
+  r <- x$ranking
+  cat("FINAL RANKING (", x$n_ballots, " ballots)\n\n", sep = "")
+  lab <- paste0(.ordinal(r$place), ifelse(r$tied, " (tie)", ""))
+  wl <- max(nchar(lab)); wc <- max(nchar(r$candidate))
+  for (i in seq_len(nrow(r)))
+    cat(sprintf("  %-*s  %-*s  %s\n", wl, lab[i], wc, r$candidate[i], r$how[i]))
+
+  for (st in x$stages) {
+    cat("\n\n### Contest for ", .ordinal(st$place), " place", sep = "")
+    if (st$place > 1)
+      cat(" (", paste(x$ranking$candidate[x$ranking$place < st$place],
+                      collapse = ", "), " removed)", sep = "")
+    cat("\n\n")
+    if (is.null(st$result)) {
+      cat(st$how, ": ", paste(st$winners, collapse = ", "), "\n", sep = "")
+    } else {
+      if (st$n_dropped > 0)
+        cat(st$n_dropped, "ballot(s) rank only candidates already placed and are not counted.\n\n")
+      print(st$result)
+    }
+  }
+  invisible(x)
+}
+
+
+# The step-by-step text for one path through an irv contest.
+.irv_steps <- function(path, width = 120) {
+  lines <- character(0)
+  for (rnd in path$rounds) {
+    if (!is.null(rnd$eliminated)) {
+      tr <- rnd$transfers[rnd$transfers > 0]
+      moves <- if (length(tr)) paste0(names(tr), " +", tr, collapse = ", ") else "none"
+      what <- if (isTRUE(rnd$forced))
+        sprintf("tie for last place; %s eliminated in this scenario", rnd$eliminated)
+      else sprintf("%s has the fewest votes and is eliminated", rnd$eliminated)
+      lines <- c(lines, sprintf("Round %d: %s (%s). Their ballots go to: %s.",
+                                rnd$round, what, .votes(rnd$counts[rnd$eliminated]), moves))
+    }
+  }
+  last <- path$rounds[[length(path$rounds)]]
+  if (!is.null(path$winner)) {
+    v <- last$counts[path$winner]
+    lines <- c(lines, sprintf("Round %d: %s has a majority, %d of %d votes (%s), and wins.",
+                              last$round, path$winner, v, last$active,
+                              .fmt_pct(100 * v / last$active)))
+  } else if (!is.null(path$tied)) {
+    lines <- c(lines, sprintf("Round %d: all remaining candidates are tied (%s).",
+                              last$round, paste(path$tied, collapse = ", ")))
+  }
+  paste(unlist(lapply(lines, strwrap, width = width, exdent = 4)), collapse = "\n")
+}
+
+
+# Title page: the final ranking as a table.
+.ranking_page <- function(x, main = NULL) {
+  r <- x$ranking
+  n <- nrow(r)
+  r$place_lab <- paste0(.ordinal(r$place), ifelse(r$tied, " (tie)", ""))
+  r$y <- rev(seq_len(n))
+  hdr <- n + 1
+
+  ttl <- paste0(if (!is.null(main)) paste0(main, ": "), "Final ranking")
+  sub <- paste(strwrap(paste0(
+    x$n_ballots, " ballots. Each place is decided by its own instant runoff: ",
+    "after a winner is found, they are removed from every ballot and the count ",
+    "is run again on the remaining candidates. The following pages show each count."),
+    width = 110), collapse = "\n")
+
+  ggplot2::ggplot(r) +
+    ggplot2::geom_tile(ggplot2::aes(x = 2.5, y = y, height = 0.9),
+                       width = 5, fill = ifelse(r$place == 1, "#e3efff", "#f2f2f2")) +
+    ggplot2::geom_text(ggplot2::aes(x = 0.1, y = y, label = place_lab),
+                       hjust = 0, size = 5, fontface = "bold", colour = "#191919") +
+    ggplot2::geom_text(ggplot2::aes(x = 0.9, y = y, label = candidate),
+                       hjust = 0, size = 5, colour = "#191919") +
+    ggplot2::geom_text(ggplot2::aes(x = 2.1, y = y,
+                                    label = vapply(how, function(h)
+                                      paste(strwrap(h, 60), collapse = "\n"), "")),
+                       hjust = 0, size = 4.2, colour = "#666666") +
+    ggplot2::annotate("text", x = c(0.1, 0.9, 2.1), y = hdr,
+                      label = c("Place", "Candidate", "How decided"),
+                      hjust = 0, size = 3.6, colour = "#666666", fontface = "bold") +
+    ggplot2::scale_x_continuous(limits = c(0, 5), expand = c(0, 0)) +
+    ggplot2::scale_y_continuous(limits = c(0.4, hdr + 0.5), expand = c(0, 0)) +
+    ggplot2::labs(title = ttl, subtitle = sub) +
+    ggplot2::theme_void(base_size = 12) +
+    ggplot2::theme(plot.title    = ggplot2::element_text(face = "bold", size = 16),
+                   plot.subtitle = ggplot2::element_text(colour = "#666666",
+                                                         margin = ggplot2::margin(b = 10)),
+                   plot.margin   = ggplot2::margin(20, 20, 20, 20))
+}
+
+
+#' Write a PDF report for an irv_ranking.
+#'
+#' Page 1 is the final ranking. Then each place has a page with one panel per
+#' round of its count and, under the chart, a written step-by-step account of
+#' every round: who was eliminated and where their ballots went. If a count
+#' has a tie for last place, each way of breaking it gets its own page.
+#'
+#' @param x An irv_ranking from irv_ranking().
+#' @param file Path of the PDF to write.
+#' @param main Optional label for the titles, e.g. the name of the vote.
+#' @param max_paths Most tie-break scenarios to draw for one contest.
+plot_ranking_pdf <- function(x, file, main = NULL, max_paths = 8) {
+  if (!requireNamespace("ggplot2", quietly = TRUE))
+    stop("plot_ranking_pdf() needs the ggplot2 package.")
+
+  # cairo_pdf draws hyphens correctly and handles accented names
+  if (capabilities("cairo")) grDevices::cairo_pdf(file, width = 11, height = 8.5, onefile = TRUE)
+  else grDevices::pdf(file, width = 11, height = 8.5)
+  on.exit(grDevices::dev.off())
+
+  print(.ranking_page(x, main))
+
+  for (st in x$stages) {
+    if (is.null(st$result)) next   # placed without a count (last candidate)
+    paths <- .irv_paths(st$result)
+    if (length(paths) > max_paths) {
+      warning("Contest for ", .ordinal(st$place), " place has ", length(paths),
+              " tie-break scenarios; only the first ", max_paths, " are drawn.",
+              call. = FALSE)
+      paths <- paths[seq_len(max_paths)]
+    }
+    prev <- x$ranking$candidate[x$ranking$place < st$place]
+    for (k in seq_along(paths)) {
+      path <- .irv_follow(st$result, paths[[k]], quiet = TRUE)
+      lab  <- paste0(if (!is.null(main)) paste0(main, " - "),
+                     "Contest for ", .ordinal(st$place), " place")
+      if (length(paths) > 1)
+        lab <- paste0(lab, " (tie-break scenario ", k, " of ", length(paths), ")")
+
+      sub <- paste0(st$n_ballots, " ballots counted",
+                    if (length(prev)) paste0(" with ", paste(prev, collapse = ", "),
+                                             " removed (already placed)"),
+                    if (st$n_dropped > 0) paste0(". ", st$n_dropped,
+                                                 " ballot(s) rank only placed candidates and are not counted"),
+                    ".\nDashed line = votes needed to win that round. ",
+                    "Result: ", st$how, ".")
+
+      steps <- .irv_steps(path)
+      if (length(st$winners) > 1)
+        steps <- paste0(steps, "\n\n",
+                        if (length(paths) > 1) "The winner depends on how the tie is broken, so " else "So ",
+                        paste(st$winners, collapse = " and "),
+                        " share ", .ordinal(st$place), " place. The next contest is for ",
+                        .ordinal(st$place + length(st$winners)), " place.")
+      else if (length(paths) > 1)
+        steps <- paste0(steps, "\n\n", st$winners,
+                        " wins however the tie is broken; the other scenario(s) are on the neighbouring page(s).")
+
+      p <- plot(path, main = lab) +
+        ggplot2::labs(subtitle = sub, caption = steps) +
+        ggplot2::theme(plot.caption = ggplot2::element_text(hjust = 0, size = 10.5,
+                                                            colour = "#191919",
+                                                            lineheight = 1.15,
+                                                            margin = ggplot2::margin(t = 12)),
+                       plot.caption.position = "plot",
+                       plot.title.position   = "plot",
+                       plot.margin = ggplot2::margin(20, 20, 20, 20))
+      print(p)
+    }
+  }
+  invisible(file)
 }

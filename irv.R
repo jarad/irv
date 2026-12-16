@@ -256,8 +256,9 @@ print.irv <- function(x, indent = "", header = TRUE, ...) {
 #'
 #' The dashed line shows the number of votes needed to win that round.
 #' For results with tie branches, use `branch` to choose which branch to
-#' follow, e.g. plot(res, branch = "optionC").
-plot.irv <- function(x, branch = NULL, ...) {
+#' follow, e.g. plot(res, branch = "optionC"). `main` adds a label to the
+#' start of the title, e.g. plot(res, main = "Vote 1").
+plot.irv <- function(x, branch = NULL, main = NULL, ...) {
   if (!requireNamespace("ggplot2", quietly = TRUE))
     stop("plot.irv() needs the ggplot2 package.")
 
@@ -299,6 +300,7 @@ plot.irv <- function(x, branch = NULL, ...) {
   w <- irv_winner(path)
   ttl <- if (!is.null(path$winner)) paste(path$winner, "wins") else
     paste("Tie between", paste(w, collapse = ", "))
+  if (!is.null(main)) ttl <- paste0(main, ": ", ttl)
 
   xmax <- max(df$votes, thr$majority) * 1.45
 
@@ -376,7 +378,7 @@ clean_ballots <- function(d) {
 }
 
 
-#' Read ballots from a CSV file.
+#' Read ballots from a CSV or Excel file.
 #'
 #' The expected layout is one row per voter and one column per candidate, with
 #' the candidate names as the header and the voter's rank in each cell
@@ -386,7 +388,9 @@ clean_ballots <- function(d) {
 #'   1,2,3
 #'   2,1,
 #'
-#' @param file Path to the CSV file.
+#' @param file Path to a .csv, .xlsx or .xls file.
+#' @param sheet For Excel files: the sheet (tab) to read, by name or number.
+#'   Defaults to the first sheet. Use readxl::excel_sheets(file) to list them.
 #' @param candidates Optional: which columns are candidates (names or
 #'   positions). By default, every column with at least one numeric value is
 #'   used, so columns like timestamps or names are dropped automatically. Give
@@ -396,12 +400,31 @@ clean_ballots <- function(d) {
 #' @param strip Optional text to remove from the column names, e.g. a question
 #'   prefix like "Rank the candidates - ".
 #' @return A numeric matrix ready for irv().
-read_ballots <- function(file, candidates = NULL, skip = 0, strip = NULL) {
-  header <- names(read.csv(file, nrows = 1, check.names = FALSE,
-                           colClasses = "character"))
-  d <- read.csv(file, header = FALSE, skip = 1 + skip, check.names = FALSE,
-                colClasses = "character", na.strings = c("", "NA"),
-                col.names = header)
+read_ballots <- function(file, sheet = 1, candidates = NULL, skip = 0,
+                         strip = NULL) {
+  if (grepl("\\.xlsx?$", file, ignore.case = TRUE)) {
+    if (!requireNamespace("readxl", quietly = TRUE))
+      stop("Reading Excel files needs the readxl package: install.packages(\"readxl\")")
+    d <- as.data.frame(readxl::read_excel(file, sheet = sheet,
+                                          .name_repair = "minimal"),
+                       check.names = FALSE, stringsAsFactors = FALSE)
+    # Date/time columns (e.g. form timestamps) are not candidates
+    is_date <- vapply(d, function(x) inherits(x, c("POSIXt", "Date")), logical(1))
+    if (is.null(candidates) && any(is_date)) {
+      message("Ignoring date columns: ", paste(names(d)[is_date], collapse = ", "))
+      d <- d[, !is_date, drop = FALSE]
+    }
+    d[] <- lapply(d, as.character)
+    if (skip > 0) d <- d[-seq_len(min(skip, nrow(d))), , drop = FALSE]
+    # Drop rows that are completely empty in the spreadsheet
+    d <- d[rowSums(!is.na(d) & d != "") > 0, , drop = FALSE]
+  } else {
+    header <- names(read.csv(file, nrows = 1, check.names = FALSE,
+                             colClasses = "character"))
+    d <- read.csv(file, header = FALSE, skip = 1 + skip, check.names = FALSE,
+                  colClasses = "character", na.strings = c("", "NA"),
+                  col.names = header)
+  }
   if (!is.null(strip)) names(d) <- gsub(strip, "", names(d), fixed = TRUE)
   names(d) <- trimws(names(d))
 

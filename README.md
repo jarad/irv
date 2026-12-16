@@ -38,3 +38,20 @@ RESULT: optionB wins.
   tie is broken. `plot(res, branch = "optionC")` picks which branch to plot.
 * `as.data.frame(res)` gives the counts in long format; `irv_winner(res)`
   returns the winner(s).
+
+## Reading your own ballots
+
+`data.R` reads `vote.csv`: one row per voter, candidate names in the header,
+and each cell holding that voter's rank (1 = most preferred, blank = not ranked).
+
+```r
+d <- read_ballots("vote.csv")
+```
+
+Columns that aren't numbers (timestamps, emails) are ignored. Options for other
+layouts: `candidates =` picks the columns to use, `skip =` skips extra rows
+under the header, and `strip =` removes text from column names. Bad ranks are
+cleaned with a warning that names the rows. Non-numeric values count as blank.
+A ballot that gives the same rank to two candidates is counted only up to the
+rank before the duplicate. Empty ballots are dropped. `vote.csv` is gitignored
+so real ballots aren't committed by accident.

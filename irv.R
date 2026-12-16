@@ -47,6 +47,7 @@ read.tcsv = function(file, header=TRUE, sep=",", ...) {
 irv <- function(d, .round = 1, .force = NULL) {
   d <- as.matrix(d)
   if (is.null(colnames(d))) colnames(d) <- paste0("Candidate", seq_len(ncol(d)))
+  if (is.null(.force) && .round == 1) d <- clean_ballots(d)
   storage.mode(d) <- "numeric"
   d <- rerank(d)
 
@@ -320,4 +321,106 @@ plot.irv <- function(x, branch = NULL, ...) {
                    legend.position    = "bottom",
                    strip.text         = ggplot2::element_text(face = "bold"),
                    plot.title         = ggplot2::element_text(face = "bold"))
+}
+
+
+#' Clean a ballot matrix before counting.
+#'
+#' Blank, non-numeric, zero or negative ranks become NA (unranked). If a voter
+#' gives the same rank to more than one candidate, the ballot is counted only
+#' up to the rank before the duplicate (the duplicate and everything after it
+#' become NA). Ballots with no ranks at all are dropped. Each fix is reported
+#' with a warning that lists the affected rows.
+clean_ballots <- function(d) {
+  d <- as.data.frame(d, check.names = FALSE, stringsAsFactors = FALSE)
+  cands <- names(d)
+  if (is.null(cands) || any(cands == ""))
+    stop("Every column must be named with a candidate.")
+
+  d[] <- lapply(d, function(x) trimws(as.character(x)))
+  bad <- !is.na(d) & d != "" & is.na(suppressWarnings(as.matrix(sapply(d, as.numeric))))
+  m <- suppressWarnings(matrix(as.numeric(as.matrix(d)), nrow = nrow(d),
+                               dimnames = list(NULL, cands)))
+  if (any(bad))
+    warning("Non-numeric ranks treated as blank in rows: ",
+            paste(unique(which(bad, arr.ind = TRUE)[, 1]), collapse = ", "),
+            call. = FALSE)
+  if (any(m <= 0, na.rm = TRUE)) {
+    warning("Ranks of zero or below treated as blank in rows: ",
+            paste(unique(which(m <= 0, arr.ind = TRUE)[, 1]), collapse = ", "),
+            call. = FALSE)
+    m[m <= 0] <- NA
+  }
+
+  # Same rank given to more than one candidate
+  dup_rows <- c()
+  for (v in seq_len(nrow(m))) {
+    r <- m[v, ]
+    dups <- unique(r[!is.na(r) & duplicated(r)])
+    if (length(dups)) {
+      m[v, !is.na(r) & r >= min(dups)] <- NA
+      dup_rows <- c(dup_rows, v)
+    }
+  }
+  if (length(dup_rows))
+    warning("Duplicate ranks: ballots counted only up to the duplicated rank in rows: ",
+            paste(dup_rows, collapse = ", "), call. = FALSE)
+
+  empty <- rowSums(!is.na(m)) == 0
+  if (any(empty)) {
+    warning(sum(empty), " ballot(s) with no valid ranks dropped (rows: ",
+            paste(which(empty), collapse = ", "), ").", call. = FALSE)
+    m <- m[!empty, , drop = FALSE]
+  }
+  m
+}
+
+
+#' Read ballots from a CSV file.
+#'
+#' The expected layout is one row per voter and one column per candidate, with
+#' the candidate names as the header and the voter's rank in each cell
+#' (1 = most preferred; blank = not ranked):
+#'
+#'   Alice,Bob,Carol
+#'   1,2,3
+#'   2,1,
+#'
+#' @param file Path to the CSV file.
+#' @param candidates Optional: which columns are candidates (names or
+#'   positions). By default, every column with at least one numeric value is
+#'   used, so columns like timestamps or names are dropped automatically. Give
+#'   this if the file has other numeric columns, such as a voter ID.
+#' @param skip Rows to skip after the header row (e.g. survey exports that put
+#'   extra description rows under the header).
+#' @param strip Optional text to remove from the column names, e.g. a question
+#'   prefix like "Rank the candidates - ".
+#' @return A numeric matrix ready for irv().
+read_ballots <- function(file, candidates = NULL, skip = 0, strip = NULL) {
+  header <- names(read.csv(file, nrows = 1, check.names = FALSE,
+                           colClasses = "character"))
+  d <- read.csv(file, header = FALSE, skip = 1 + skip, check.names = FALSE,
+                colClasses = "character", na.strings = c("", "NA"),
+                col.names = header)
+  if (!is.null(strip)) names(d) <- gsub(strip, "", names(d), fixed = TRUE)
+  names(d) <- trimws(names(d))
+
+  if (is.null(candidates)) {
+    has_number <- vapply(d, function(x)
+      any(!is.na(suppressWarnings(as.numeric(x)))), logical(1))
+    if (any(!has_number))
+      message("Ignoring non-numeric columns: ",
+              paste(names(d)[!has_number], collapse = ", "))
+    d <- d[, has_number, drop = FALSE]
+  } else {
+    if (is.character(candidates) && !all(candidates %in% names(d)))
+      stop("Columns not found: ",
+           paste(setdiff(candidates, names(d)), collapse = ", "),
+           "\nAvailable columns: ", paste(names(d), collapse = ", "))
+    d <- d[, candidates, drop = FALSE]
+  }
+  if (ncol(d) < 2) stop("Need at least two candidate columns.")
+  message("Candidates: ", paste(names(d), collapse = ", "))
+
+  clean_ballots(d)
 }

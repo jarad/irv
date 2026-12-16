@@ -36,3 +36,6 @@ vignettes/*.pdf
 # test files
 test.csv
 testt.csv
+
+# real ballot data
+vote.csv

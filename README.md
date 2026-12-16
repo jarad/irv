@@ -44,8 +44,8 @@ RESULT: optionB wins.
 `data.R` reads `vote.xlsx`, an Excel workbook with one vote per tab, and runs
 the count for every tab. In each tab: one row per voter, candidate names in the
 header, and each cell holding that voter's rank (1 = most preferred, blank =
-not ranked). It prints each vote's table, plots each vote, and lists the
-winners. Reading Excel needs the readxl package.
+not ranked). It prints each vote's table, saves each vote's plot to its own
+PDF named after the tab (e.g. `irv_President.pdf`), and lists the winners. Reading Excel needs the readxl package.
 
 ```r
 d <- read_ballots("vote.xlsx", sheet = "President")   # one tab
@@ -57,5 +57,6 @@ layouts: `candidates =` picks the columns to use, `skip =` skips extra rows
 under the header, and `strip =` removes text from column names. Bad ranks are
 cleaned with a warning that names the rows. Non-numeric values count as blank.
 A ballot that gives the same rank to two candidates is counted only up to the
-rank before the duplicate. Empty ballots are dropped. `vote.xlsx` and
-`vote.csv` are gitignored so real ballots aren't committed by accident.
+rank before the duplicate. Empty ballots are dropped. `vote.xlsx`, `vote.csv`
+and the `irv_*.pdf` plots are gitignored so real ballots and results aren't
+committed by accident.

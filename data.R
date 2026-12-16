@@ -30,8 +30,17 @@ for (sheet in sheets) {
   print(results[[sheet]])
 }
 
-# Plots: one per vote (needs ggplot2)
-for (sheet in sheets) print(plot(results[[sheet]], main = sheet))
+# Plots: one per vote, each saved to its own PDF named after the tab,
+# e.g. irv_President.pdf (needs ggplot2)
+for (sheet in sheets) {
+  p <- plot(results[[sheet]], main = sheet)
+  print(p)
+  safe <- gsub("^_+|_+$", "", gsub("[^A-Za-z0-9_-]+", "_", sheet))
+  pdf_file <- paste0("irv_", safe, ".pdf")
+  n_rounds <- length(unique(p$data$round))
+  ggplot2::ggsave(pdf_file, p, width = max(6, 2.5 * n_rounds + 1), height = 4.5)
+  cat("Saved", pdf_file, "\n")
+}
 
 # Winner of each vote
 sapply(results, function(r) paste(irv_winner(r), collapse = " / "))

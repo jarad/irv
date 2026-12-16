@@ -1,6 +1,19 @@
 # irv
 Instant runoff voting
 
+## Installation
+
+The packages this code needs (ggplot2 for plots and PDFs, readxl for Excel
+files) are listed in `DESCRIPTION`. To install them, run this from the project
+folder:
+
+```r
+install.packages("remotes")   # if you don't have it
+remotes::install_deps()
+```
+
+Or install them directly: `install.packages(c("ggplot2", "readxl"))`.
+
 ## Usage
 
 ```r

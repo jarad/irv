@@ -40,3 +40,4 @@ testt.csv
 # real ballot data
 vote.csv
 vote.xlsx
+irv_*.pdf

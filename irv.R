@@ -326,7 +326,7 @@ plot.irv <- function(x, branch = NULL, main = NULL, ...) {
     ggplot2::labs(title = ttl,
                   subtitle = paste0(x$n_ballots,
                                     " ballots. Dashed line = votes needed to win that round."),
-                  x = "First-choice votes", y = NULL) +
+                  x = "First choice votes", y = NULL) +
     ggplot2::theme_minimal(base_size = 12) +
     ggplot2::theme(panel.grid.major.y = ggplot2::element_blank(),
                    panel.grid.minor   = ggplot2::element_blank(),
@@ -666,6 +666,25 @@ print.irv_ranking <- function(x, ...) {
 }
 
 
+# Open a PDF device. cairo_pdf is preferred (better text rendering), but on
+# some systems (e.g. macOS without XQuartz) R reports cairo as available and
+# then fails to load it, so fall back to the standard pdf device.
+.open_pdf <- function(file, width, height) {
+  before <- grDevices::dev.list()
+  ok <- getOption("irv.cairo", TRUE) && isTRUE(capabilities("cairo")) &&
+    tryCatch({
+      grDevices::cairo_pdf(file, width = width, height = height, onefile = TRUE)
+      TRUE
+    }, warning = function(w) FALSE, error = function(e) FALSE)
+  if (!ok) {
+    # Close anything a failed cairo_pdf call may have left open
+    for (d in setdiff(grDevices::dev.list(), before)) grDevices::dev.off(d)
+    grDevices::pdf(file, width = width, height = height)
+  }
+  grDevices::dev.cur()
+}
+
+
 #' Write a PDF report for an irv_ranking.
 #'
 #' Page 1 is the final ranking. Then each place has a page with one panel per
@@ -676,15 +695,13 @@ print.irv_ranking <- function(x, ...) {
 #' @param x An irv_ranking from irv_ranking().
 #' @param file Path of the PDF to write.
 #' @param main Optional label for the titles, e.g. the name of the vote.
-#' @param max_paths Most tie-break scenarios to draw for one contest.
+#' @param max_paths Most tie scenarios to draw for one contest.
 plot_ranking_pdf <- function(x, file, main = NULL, max_paths = 8) {
   if (!requireNamespace("ggplot2", quietly = TRUE))
     stop("plot_ranking_pdf() needs the ggplot2 package.")
 
-  # cairo_pdf draws hyphens correctly and handles accented names
-  if (capabilities("cairo")) grDevices::cairo_pdf(file, width = 11, height = 8.5, onefile = TRUE)
-  else grDevices::pdf(file, width = 11, height = 8.5)
-  on.exit(grDevices::dev.off())
+  dev <- .open_pdf(file, width = 11, height = 8.5)
+  on.exit(grDevices::dev.off(dev))
 
   print(.ranking_page(x, main))
 
@@ -693,19 +710,21 @@ plot_ranking_pdf <- function(x, file, main = NULL, max_paths = 8) {
     paths <- .irv_paths(st$result)
     if (length(paths) > max_paths) {
       warning("Contest for ", .ordinal(st$place), " place has ", length(paths),
-              " tie-break scenarios; only the first ", max_paths, " are drawn.",
+              " tie scenarios; only the first ", max_paths, " are drawn.",
               call. = FALSE)
       paths <- paths[seq_len(max_paths)]
     }
     prev <- x$ranking$candidate[x$ranking$place < st$place]
     for (k in seq_along(paths)) {
       path <- .irv_follow(st$result, paths[[k]], quiet = TRUE)
-      lab  <- paste0(if (!is.null(main)) paste0(main, " - "),
-                     "Contest for ", .ordinal(st$place), " place")
+      # (No hyphens in generated text: R's standard pdf device draws them as
+      # minus signs, and it is the fallback when cairo is unavailable.)
+      lab <- paste0("Contest for ", .ordinal(st$place), " place")
       if (length(paths) > 1)
-        lab <- paste0(lab, " (tie-break scenario ", k, " of ", length(paths), ")")
+        lab <- paste0(lab, " (tie scenario ", k, " of ", length(paths), ")")
 
-      sub <- paste0(st$n_ballots, " ballots counted",
+      sub <- paste0(if (!is.null(main)) paste0(main, ". "),
+                    st$n_ballots, " ballots counted",
                     if (length(prev)) paste0(" with ", paste(prev, collapse = ", "),
                                              " removed (already placed)"),
                     if (st$n_dropped > 0) paste0(". ", st$n_dropped,

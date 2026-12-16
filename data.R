@@ -22,25 +22,30 @@ file <- "vote.xlsx"
 
 sheets <- excel_sheets(file)
 
+# For each vote: find the winner by instant runoff, then remove the winner(s)
+# from every ballot and run it again on the remaining candidates to decide
+# the next place, until every candidate is ranked.
 results <- list()
 for (sheet in sheets) {
   cat("\n==========", sheet, "==========\n\n")
   d <- read_ballots(file, sheet = sheet)
-  results[[sheet]] <- irv(d)
+  results[[sheet]] <- irv_ranking(d)
   print(results[[sheet]])
 }
 
-# Plots: one per vote, each saved to its own PDF named after the tab,
-# e.g. irv_President.pdf (needs ggplot2)
+# One PDF per vote, named after the tab (e.g. irv_President.pdf): the final
+# ranking on page 1, then a page for each place showing every round of its
+# count with a written explanation of each step (needs ggplot2).
 for (sheet in sheets) {
-  p <- plot(results[[sheet]], main = sheet)
-  print(p)
   safe <- gsub("^_+|_+$", "", gsub("[^A-Za-z0-9_-]+", "_", sheet))
   pdf_file <- paste0("irv_", safe, ".pdf")
-  n_rounds <- length(unique(p$data$round))
-  ggplot2::ggsave(pdf_file, p, width = max(6, 2.5 * n_rounds + 1), height = 4.5)
+  plot_ranking_pdf(results[[sheet]], pdf_file, main = sheet)
   cat("Saved", pdf_file, "\n")
 }
 
-# Winner of each vote
-sapply(results, function(r) paste(irv_winner(r), collapse = " / "))
+# Final ranking of each vote
+for (sheet in sheets) {
+  cat("\n", sheet, "\n", sep = "")
+  print(as.data.frame(results[[sheet]])[, c("place", "candidate", "tied")],
+        row.names = FALSE)
+}

@@ -39,13 +39,34 @@ RESULT: optionB wins.
 * `as.data.frame(res)` gives the counts in long format; `irv_winner(res)`
   returns the winner(s).
 
+## Full ranking
+
+`irv_ranking(d)` ranks every candidate. The instant runoff winner takes 1st
+place. The winner is then removed from every ballot and the count is run again
+on the remaining candidates to decide 2nd place, and so on. Candidates who tie
+share a place, and the next place is skipped (1st, 1st, 3rd). The last
+remaining candidate takes last place without a count.
+
+```r
+ranking <- irv_ranking(d)
+ranking                                     # final ranking, then every count
+plot_ranking_pdf(ranking, "ranking.pdf")    # PDF report
+as.data.frame(ranking)                      # ranking as a table
+```
+
+The PDF starts with the final ranking and how each place was decided. Each
+place then gets a page with one panel per round of its count and a written
+account of every round: who was eliminated and where their ballots went. If a
+count has a tie for last place, each way of breaking it gets its own page.
+
 ## Reading your own ballots
 
 `data.R` reads `vote.xlsx`, an Excel workbook with one vote per tab, and runs
 the count for every tab. In each tab: one row per voter, candidate names in the
 header, and each cell holding that voter's rank (1 = most preferred, blank =
-not ranked). It prints each vote's table, saves each vote's plot to its own
-PDF named after the tab (e.g. `irv_President.pdf`), and lists the winners. Reading Excel needs the readxl package.
+not ranked). For each tab it prints the full ranking and every count, writes
+the ranking report to a PDF named after the tab (e.g. `irv_President.pdf`),
+and ends with a summary of each vote's ranking. Reading Excel needs the readxl package.
 
 ```r
 d <- read_ballots("vote.xlsx", sheet = "President")   # one tab

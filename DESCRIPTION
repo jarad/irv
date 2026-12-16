@@ -1,0 +1,15 @@
+Package: irv
+Type: Project
+Title: Instant Runoff Voting with Full Rankings and PDF Reports
+Version: 0.1.0
+Description: Counts ranked-choice ballots by instant runoff voting, ranks
+    every candidate by removing each winner and re-running the count, and
+    writes a PDF report showing every round. Ballots are read from CSV or
+    Excel files with one row per voter and one column per candidate.
+License: GPL-3
+Encoding: UTF-8
+Depends:
+    R (>= 3.5.0)
+Imports:
+    ggplot2 (>= 3.3.0),
+    readxl (>= 1.2.0)
